@@ -31,6 +31,14 @@ window.__ModuleLoader__.load({
     const GAP_Y = 58
     const MIN_ZOOM = 0.3
     const MAX_ZOOM = 2
+    // Level of detail: below these zooms a node card drops its richness instead of
+    // paying for KaTeX and glow effects on hundreds of cards nobody can read.
+    const LOD_COMPACT_ZOOM = 0.45
+    const LOD_MINI_ZOOM = 0.32
+    // Above this many nodes the decorative loops stop, so the canvas keeps moving.
+    const MANY_NODES = 80
+    /** React.memo when the host build has it (the test stand-in does not). */
+    const memo = typeof React.memo === 'function' ? React.memo : fn => fn
 
     const zh = {
       'type.label': '天赋树',
@@ -303,6 +311,12 @@ html.tt-grabbing,html.tt-grabbing *{-webkit-user-select:none!important;user-sele
 @keyframes tt-pulse{0%,100%{box-shadow:0 0 0 0 color-mix(in srgb,var(--tt-brand) 35%,transparent)}50%{box-shadow:0 0 0 6px transparent}}
 @keyframes tt-shine{0%,60%{background-position:120% 0}100%{background-position:-120% 0}}
 @media (prefers-reduced-motion:reduce){.tt-badge-available,.tt-edge-flow,.tt-lit-3::after{animation:none}.tt-node,.tt-ring circle{transition:none}}
+/* Big trees: the loops stop. Hundreds of animated glows repaint the whole canvas
+   every frame and are the second reason the panel felt heavy. */
+.tt-many .tt-badge-available,.tt-many .tt-lit-3::after,.tt-many .tt-rec,.tt-many .tt-review,.tt-many .tt-edge-flow{animation:none}
+.tt-many .tt-node{transition:border-color .2s,opacity .2s}
+.tt-lod-compact .tt-node-name,.tt-lod-mini .tt-node-name{font-weight:600}
+.tt-lod-mini{padding:6px 10px}
 .tt-overlay{position:absolute;display:flex;gap:6px;align-items:center;pointer-events:none}
 .tt-overlay>*{pointer-events:auto}
 .tt-legend{left:10px;top:10px;flex-wrap:wrap}
@@ -633,8 +647,12 @@ span.tt-link-goal{cursor:default}
       return h('span', { className: 'tt-tex-lite' }, many(parseTex(src)))
     }
 
-    /** Split text into plain and math parts: $…$, $$…$$ and \( … \). */
+    /** Split text into plain and math parts: $…$, $$…$$ and \( … \). Cached: the same
+     *  label is re-rendered on every hover, selection and zoom step. */
+    const splitCache = new Map()
     function splitMath(text) {
+      const hit = splitCache.get(text)
+      if (hit !== undefined) return hit
       const parts = []
       const re = /\$\$([\s\S]+?)\$\$|\$([^$\n]+?)\$|\\\(([\s\S]+?)\\\)/g
       let last = 0
@@ -645,6 +663,8 @@ span.tt-link-goal{cursor:default}
         last = re.lastIndex
       }
       if (last < text.length) parts.push({ text: text.slice(last) })
+      if (splitCache.size > 4000) splitCache.clear()
+      splitCache.set(text, parts)
       return parts
     }
 
@@ -680,19 +700,31 @@ span.tt-link-goal{cursor:default}
     const MD_LABELS = { code: { copyLabel: '复制', copiedLabel: '已复制' }, footnotes: '脚注' }
 
     /** Text with inline math. Formulas use KaTeX when available, otherwise the built-in renderer. */
-    function Rich({ text }) {
+    const Rich = memo(function Rich({ text }) {
       if (typeof text !== 'string' || text === '') return null
       return h('span', { className: 'tt-rich' }, splitMath(text).map((part, i) => {
         if (part.text !== undefined) return h(React.Fragment, { key: i }, prettyPlain(part.text, i))
         if (MarkdownText) return h('span', { key: i, className: 'tt-tex' }, h(MarkdownText, { text: `$${part.tex}$`, labels: MD_LABELS, variant: 'compact' }))
         return h(React.Fragment, { key: i }, texToReact(part.tex))
       }))
-    }
+    })
+
+    /** The same text without typesetting: what a zoomed-out canvas shows. */
+    const Plain = memo(function Plain({ text }) {
+      const plain = richToPlain(text)
+      return plain === '' ? null : h('span', { className: 'tt-rich' }, plain)
+    })
 
     /** Plain-string form of rich text (aria labels, canvas export). */
+    const plainCache = new Map()
     function richToPlain(text) {
       if (typeof text !== 'string') return ''
-      return splitMath(text).map(p => (p.text !== undefined ? p.text : texToUnicode(p.tex))).join('')
+      const hit = plainCache.get(text)
+      if (hit !== undefined) return hit
+      const plain = splitMath(text).map(p => (p.text !== undefined ? p.text : texToUnicode(p.tex))).join('')
+      if (plainCache.size > 4000) plainCache.clear()
+      plainCache.set(text, plain)
+      return plain
     }
 
     // ---- pure helpers -------------------------------------------------------
@@ -1089,6 +1121,22 @@ span.tt-link-goal{cursor:default}
       return libraryCache
     }
 
+    /** Cheap change detector: cheaper than JSON.stringify on every poll, still catches
+     *  the fields the library shows (ids, names, mastery, review time, counts). */
+    function nodesSignature(nodes) {
+      let out = ''
+      // Summaries and hooks are shown on the canvas, so their size is part of the
+      // signature; a same-length rewrite is rare enough to accept.
+      for (const n of nodes) out += `${n.id}:${n.mastery || 0}:${n.weak ? 1 : 0}:${n.reviewedAt || 0}:${n.name || ''}:${(n.summary || '').length}:${(n.hook || '').length}|`
+      return out
+    }
+    function goalsSignature(goals) {
+      return Object.keys(goals).sort().map(id => {
+        const e = goals[id]
+        return `${id}:${e.goal.name}:${e.at}:${nodesSignature(e.nodes)}`
+      }).join('||')
+    }
+
     function rememberSnapshot(snapshot) {
       if (!snapshot || !Array.isArray(snapshot.nodes) || !Array.isArray(snapshot.goals)) return
       const current = library()
@@ -1099,7 +1147,7 @@ span.tt-link-goal{cursor:default}
         const nodes = closure(snapshot.nodes, goal.id)
         if (nodes.length === 0) return
         const previous = goals[goal.id]
-        if (previous && JSON.stringify(previous.nodes) === JSON.stringify(nodes) && previous.goal.name === goal.name) return
+        if (previous && previous.goal.name === goal.name && nodesSignature(previous.nodes) === nodesSignature(nodes)) return
         goals[goal.id] = { goal: { id: goal.id, name: goal.name }, nodes, at: Date.now() }
         changed = true
       })
@@ -1118,7 +1166,7 @@ span.tt-link-goal{cursor:default}
           goals[e.goal.id] = { goal: { id: e.goal.id, name: e.goal.name }, nodes: e.nodes, at: e.at || 0 }
         }
       })
-      if (JSON.stringify(goals) === JSON.stringify(library().goals)) return
+      if (goalsSignature(goals) === goalsSignature(library().goals)) return
       libraryCache = { goals }
       try { localStorage.setItem(LIBRARY_KEY, JSON.stringify(libraryCache)) } catch {}
       libraryListeners.forEach(fn => fn())
@@ -1231,22 +1279,48 @@ span.tt-link-goal{cursor:default}
      * automatic fit zooms in on when the whole tree would be too small to read.
      * `children` may be a function of the current view.
      */
-    function Viewport({ t, width, height, fitKey, focus, camera, children, overlay, tools, onBlankTap }) {
+    function Viewport({ t, width, height, fitKey, focus, camera, children, overlay, tools, onBlankTap, onZoom, viewRef: viewRefProp }) {
       const ref = useRef(null)
-      const [view, setView] = useState({ x: 24, y: 24, k: 1 })
+      const canvasRef = useRef(null)
+      // The camera lives outside React on purpose: a drag or a pinch sends dozens of
+      // updates per second, and re-rendering every node card for each of them is what
+      // made big trees stutter. React only hears about the zoom percentage.
+      const localView = useRef({ x: 24, y: 24, k: 1 })
+      const viewRef = viewRefProp || localView
+      const [zoomPct, setZoomPct] = useState(100)
       const [dragging, setDragging] = useState(false)
-      const viewRef = useRef(view)
+      const frame = useRef(0)
       const drag = useRef(null)
       const touched = useRef(false)
       const suppress = useRef(false)
       const anim = useRef(0)
       const focusRef = useRef(focus)
+      const onZoomRef = useRef(onZoom)
       focusRef.current = focus
+      onZoomRef.current = onZoom
 
+      /** Write the camera straight to the DOM, once per animation frame. */
+      const paint = useCallback(() => {
+        frame.current = 0
+        const v = viewRef.current
+        const cv = canvasRef.current
+        if (cv) cv.style.transform = `translate(${v.x}px, ${v.y}px) scale(${v.k})`
+        const vp = ref.current
+        if (vp) {
+          const grid = 22 * v.k
+          vp.style.backgroundSize = `${grid}px ${grid}px`
+          vp.style.backgroundPosition = `${v.x}px ${v.y}px`
+        }
+        const pct = Math.round(v.k * 100)
+        setZoomPct(prev => (prev === pct ? prev : pct))
+        if (onZoomRef.current) onZoomRef.current(v.k)
+      }, [])
       const put = useCallback(v => {
         viewRef.current = v
-        setView(v)
-      }, [])
+        if (typeof requestAnimationFrame !== 'function') { paint(); return }
+        if (frame.current) return
+        frame.current = requestAnimationFrame(paint)
+      }, [paint])
       const stop = () => {
         if (anim.current && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(anim.current)
         anim.current = 0
@@ -1342,7 +1416,12 @@ span.tt-link-goal{cursor:default}
       }
 
       // Released on unmount too, so an interrupted drag never leaves the page unselectable.
-      useEffect(() => () => { lockSelection(false); stop() }, [])
+      useEffect(() => () => {
+        lockSelection(false)
+        stop()
+        if (frame.current && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(frame.current)
+        frame.current = 0
+      }, [])
 
       // Fit when the tree changes, and on resize until the learner moves the view.
       useEffect(() => {
@@ -1442,20 +1521,23 @@ span.tt-link-goal{cursor:default}
         else if (event.key === '0') { touched.current = false; stop(); fit(false) }
       }
 
-      const grid = 22 * view.k
+      // Values below are only the first paint; `paint()` keeps them current without
+      // asking React to re-render the tree.
+      const start = viewRef.current
+      const grid = 22 * start.k
       return h(React.Fragment, null,
         h('div', {
           ref, tabIndex: 0, className: 'tt-viewport' + (dragging ? ' tt-dragging' : ''),
-          style: { backgroundSize: `${grid}px ${grid}px`, backgroundPosition: `${view.x}px ${view.y}px` },
+          style: { backgroundSize: `${grid}px ${grid}px`, backgroundPosition: `${start.x}px ${start.y}px` },
           onPointerDown, onPointerMove, onPointerUp: endDrag, onPointerCancel: endDrag,
           onClickCapture, onClick, onDoubleClick, onKeyDown,
         },
-        h('div', { className: 'tt-canvas', style: { width, height, transform: `translate(${view.x}px, ${view.y}px) scale(${view.k})` } },
-          typeof children === 'function' ? children(view) : children)),
+        h('div', { ref: canvasRef, className: 'tt-canvas', style: { width, height, transform: `translate(${start.x}px, ${start.y}px) scale(${start.k})` } },
+          children)),
         h('div', { className: 'tt-overlay tt-zoom' },
           tools || null,
           h('button', { type: 'button', className: 'tt-icon-btn', title: t('view.zoomOut'), 'aria-label': t('view.zoomOut'), onClick: () => zoomCenter(1 / 1.25) }, h(MinusIcon)),
-          h('span', { className: 'tt-zoom-val' }, `${Math.round(view.k * 100)}%`),
+          h('span', { className: 'tt-zoom-val' }, `${zoomPct}%`),
           h('button', { type: 'button', className: 'tt-icon-btn', title: t('view.zoomIn'), 'aria-label': t('view.zoomIn'), onClick: () => zoomCenter(1.25) }, h(PlusIcon)),
           h('button', { type: 'button', className: 'tt-icon-btn', title: t('view.fit'), 'aria-label': t('view.fit'), onClick: () => { touched.current = false; stop(); fit(false) } }, h(FitIcon))),
         overlay)
@@ -1468,13 +1550,13 @@ span.tt-link-goal{cursor:default}
       } catch {}
     }
 
-    function Badge({ state, node, isGoal }) {
+    const Badge = memo(function Badge({ state, node, isGoal, fade }) {
       const icon = state === 'lit' ? h(StarIcon) : state === 'available' ? h(SparkIcon, { size: 16 }) : isGoal ? h(FlagIcon) : h(LockIcon)
       const shape = `tt-bshape-${NODE_TYPES.includes(node.type) ? node.type : 'concept'}`
       const cls = state === 'lit' ? `tt-badge tt-badge-lit tt-m-${node.mastery}` : state === 'available' ? 'tt-badge tt-badge-available' : isGoal ? 'tt-badge tt-badge-goal' : 'tt-badge'
       return h('span', { className: `${cls} ${shape}` }, h('span', { className: 'tt-badge-icon' }, icon),
-        node.weak ? h('i', { className: 'tt-dot tt-dot-weak' }) : fading(node, Date.now()) ? h('i', { className: 'tt-dot tt-dot-fading' }) : null)
-    }
+        node.weak ? h('i', { className: 'tt-dot tt-dot-weak' }) : fade ? h('i', { className: 'tt-dot tt-dot-fading' }) : null)
+    })
 
     /** Small badge-shaped swatch per knowledge type, for the legend. */
     function TypeLegend({ t, nodes }) {
@@ -1486,88 +1568,136 @@ span.tt-link-goal{cursor:default}
 
     const SPARKS = [0, 45, 90, 135, 180, 225, 270, 315]
 
+    /**
+     * Hover state for the hook bubble. It lives in a tiny subscription instead of
+     * the stage state so moving the pointer re-renders one bubble, not the tree.
+     */
+    function createHoverBus() {
+      let current = null
+      const listeners = new Set()
+      return {
+        get: () => current,
+        set(id) {
+          if (id === current) return
+          current = id
+          listeners.forEach(fn => fn(id))
+        },
+        subscribe(fn) {
+          listeners.add(fn)
+          return () => listeners.delete(fn)
+        },
+      }
+    }
+
+    /** The 💡 hook bubble for the node under the pointer (one node, one render). */
+    const HoverBubble = memo(function HoverBubble({ t, bus, byId, coords, recommended, viewRef }) {
+      const [id, setId] = useState(bus.get)
+      useEffect(() => bus.subscribe(setId), [bus])
+      if (!id) return null
+      const node = byId[id]
+      if (!node || !node.hook || !coords[id]) return null
+      const k = viewRef.current && viewRef.current.k ? viewRef.current.k : 1
+      const bubbleScale = clamp(1 / k, 1, 2.4)
+      const bubbleBelow = coords[id].y < NODE_H
+      return h('div', {
+        key: `bubble:${id}`, className: 'tt-bubble' + (bubbleBelow ? ' tt-bubble-below' : ''),
+        style: bubbleBelow
+          ? { left: coords[id].x + NODE_W / 2, top: coords[id].y + NODE_H + 10, transform: `translate(-50%, 0) scale(${bubbleScale})` }
+          : { left: coords[id].x + NODE_W / 2, top: coords[id].y - (recommended === id ? 26 : 10), transform: `translate(-50%, -100%) scale(${bubbleScale})` },
+      }, h('b', null, '💡'), h(Rich, { text: node.hook }),
+      Array.isArray(node.glossary) && node.glossary.length ? h('span', { className: 'tt-bubble-gloss' },
+        node.glossary.slice(0, 3).map((g, i) => h(React.Fragment, { key: i },
+          h('span', { className: 'tt-gloss-term' }, h(Rich, { text: g.term })),
+          h('span', null, h(Rich, { text: g.meaning }))))) : null)
+    })
+
+    /**
+     * One card on the canvas. Memoised: hovering, selecting and zooming must not
+     * rebuild the other N-1 cards.
+     */
+    const NodeCard = memo(function NodeCard({
+      t, node, state, x, y, isGoal, selected, fade, lit, onRoute, routeStep, recommended, sharedCount, lod, onSelect, bus,
+    }) {
+      const cls = ['tt-node', `tt-shape-${NODE_TYPES.includes(node.type) ? node.type : 'concept'}`,
+        state === 'lit' ? `tt-lit-${node.mastery}` : `tt-${state}`,
+        fade ? 'tt-fading' : '',
+        node.weak ? 'tt-weak' : '',
+        isGoal ? 'tt-goal-node' : '',
+        selected ? 'tt-selected' : '',
+        onRoute ? 'tt-on-route' : '',
+        lod !== 'full' ? `tt-lod-${lod}` : '',
+        lit ? 'tt-celebrate' : '',
+      ].filter(Boolean).join(' ')
+      const sub = state === 'lit' ? t(`level.${node.mastery}`) : `${t(`type.${node.type}`)} · ${t(`state.${state}`)}`
+      const flags = [node.weak ? t('flag.weak') : '', fade ? t('flag.fading') : ''].filter(Boolean)
+      return h('button', {
+        type: 'button', className: cls, 'data-node': node.id,
+        style: { left: x, top: y },
+        'aria-label': node.hook ? `${richToPlain(node.name)}：${richToPlain(node.hook)}` : richToPlain(node.name),
+        'aria-pressed': selected,
+        onClick: () => onSelect(node.id),
+        onPointerEnter: event => { if (event.pointerType !== 'touch') bus.set(node.id) },
+        onPointerLeave: () => bus.set(null),
+      },
+      isGoal ? h('span', { className: 'tt-goal-tag' }, t('flag.goal')) : null,
+      sharedCount > 1 ? h('span', { className: 'tt-shared', title: fill(t('map.sharedBy'), { n: sharedCount }) }, '🔗', sharedCount) : null,
+      onRoute ? h('span', { className: 'tt-step' }, routeStep + 1) : null,
+      recommended ? h('span', { className: 'tt-rec' }, h('i', null, '▼'), t('flag.recommended')) : null,
+      lod === 'mini' ? null : h(Badge, { state, node, isGoal, fade }),
+      h('span', { className: 'tt-node-text' },
+        h('span', { className: 'tt-node-name' }, lod === 'full' ? h(Rich, { text: node.name }) : h(Plain, { text: node.name })),
+        lod === 'full' ? h('span', { className: 'tt-node-sub' }, flags.length ? `${sub} · ${flags.join(' · ')}` : sub) : null),
+      lit ? h('span', { className: 'tt-burst', 'aria-hidden': true }, SPARKS.map(a => h('i', { key: a, style: { '--a': `${a}deg` } }))) : null)
+    })
+
     /** Nodes and edges of one tree, plus the hook bubble, in canvas coordinates. */
-    function Graph({ t, nodes, goalIds, selected, hover, onSelect, onHover, now, coords, routeSteps, recommended, celebrate, view, shared }) {
-      const byId = Object.fromEntries(nodes.map(n => [n.id, n]))
-      const focus = selected && byId[selected] ? related(nodes, selected) : null
+    function Graph({ t, nodes, goalIds, selected, onSelect, now, coords, routeSteps, recommended, celebrate, viewRef, shared, lod, bus }) {
+      const byId = useMemo(() => Object.fromEntries(nodes.map(n => [n.id, n])), [nodes])
+      const focus = useMemo(() => (selected && byId[selected] ? related(nodes, selected) : null), [nodes, selected, byId])
       const width = Math.max(...nodes.map(n => coords[n.id].x + NODE_W), NODE_W)
       const height = Math.max(...nodes.map(n => coords[n.id].y + NODE_H), NODE_H)
-      const medalColor = ['', '#c8834c', '#93a4bd', '#eeb031']
       const onRoute = id => routeSteps && routeSteps[id] !== undefined
-      const edges = []
-      nodes.forEach(n => n.prerequisites.forEach(p => {
-        if (!coords[p]) return
-        const a = coords[p]
-        const b = coords[n.id]
-        const x1 = a.x + NODE_W / 2
-        const y1 = a.y + NODE_H
-        const x2 = b.x + NODE_W / 2
-        const y2 = b.y
-        const my = (y1 + y2) / 2
-        const fromLit = byId[p].mastery >= 1
-        const toLit = n.mastery >= 1
-        const route = onRoute(n.id) && (onRoute(p) || fromLit)
-        const dim = !route && focus && !(focus.has(p) && focus.has(n.id))
-        const kind = fromLit && toLit ? 'lit' : fromLit ? 'flow' : 'locked'
-        const ignite = celebrate && celebrate.ids.has(p)
-        edges.push(h('path', {
-          key: `${p}>${n.id}`,
-          className: `tt-edge tt-edge-${kind}` + (route ? ' tt-edge-route' : '') + (ignite ? ' tt-edge-ignite' : '') + (dim ? ' tt-edge-dim' : ''),
-          d: `M${x1},${y1} C${x1},${my} ${x2},${my} ${x2},${y2}`,
-          stroke: kind === 'lit' && !route ? medalColor[Math.min(byId[p].mastery, n.mastery)] : undefined,
+      const edges = useMemo(() => {
+        const medalColor = ['', '#c8834c', '#93a4bd', '#eeb031']
+        const out = []
+        nodes.forEach(n => n.prerequisites.forEach(p => {
+          if (!coords[p]) return
+          const a = coords[p]
+          const b = coords[n.id]
+          const x1 = a.x + NODE_W / 2
+          const y1 = a.y + NODE_H
+          const x2 = b.x + NODE_W / 2
+          const y2 = b.y
+          const my = (y1 + y2) / 2
+          const fromLit = byId[p].mastery >= 1
+          const toLit = n.mastery >= 1
+          const route = onRoute(n.id) && (onRoute(p) || fromLit)
+          const dim = !route && focus && !(focus.has(p) && focus.has(n.id))
+          const kind = fromLit && toLit ? 'lit' : fromLit ? 'flow' : 'locked'
+          const ignite = celebrate && celebrate.ids.has(p)
+          out.push(h('path', {
+            key: `${p}>${n.id}`,
+            className: `tt-edge tt-edge-${kind}` + (route ? ' tt-edge-route' : '') + (ignite ? ' tt-edge-ignite' : '') + (dim ? ' tt-edge-dim' : ''),
+            d: `M${x1},${y1} C${x1},${my} ${x2},${my} ${x2},${y2}`,
+            stroke: kind === 'lit' && !route ? medalColor[Math.min(byId[p].mastery, n.mastery)] : undefined,
+          }))
         }))
-      }))
-      const bubbleId = hover && byId[hover] && byId[hover].hook ? hover : null
-      const bubbleScale = view ? clamp(1 / view.k, 1, 2.4) : 1
-      const bubbleBelow = bubbleId !== null && coords[bubbleId].y < NODE_H
+        return out
+      }, [nodes, coords, byId, focus, routeSteps, celebrate])
+      const pick = id => onSelect(selected === id ? null : id)
       return h(React.Fragment, null,
         h('svg', { className: 'tt-edges', width, height, 'aria-hidden': true }, edges),
-        nodes.map(n => {
-          const state = stateOf(n, byId)
-          const isGoal = goalIds.has(n.id)
-          const fade = fading(n, now)
-          const lit = celebrate && celebrate.ids.has(n.id)
-          const cls = ['tt-node', `tt-shape-${NODE_TYPES.includes(n.type) ? n.type : 'concept'}`,
-            state === 'lit' ? `tt-lit-${n.mastery}` : `tt-${state}`,
-            fade ? 'tt-fading' : '',
-            n.weak ? 'tt-weak' : '',
-            isGoal ? 'tt-goal-node' : '',
-            selected === n.id ? 'tt-selected' : '',
-            onRoute(n.id) ? 'tt-on-route' : '',
-            focus && !focus.has(n.id) && !onRoute(n.id) ? 'tt-dim' : '',
-            lit ? 'tt-celebrate' : '',
-          ].filter(Boolean).join(' ')
-          const sub = state === 'lit' ? t(`level.${n.mastery}`) : `${t(`type.${n.type}`)} · ${t(`state.${state}`)}`
-          const flags = [n.weak ? t('flag.weak') : '', fade ? t('flag.fading') : ''].filter(Boolean)
-          return h('button', {
-            key: lit ? `${n.id}:${celebrate.key}` : n.id, type: 'button', className: cls, 'data-node': n.id,
-            style: { left: coords[n.id].x, top: coords[n.id].y },
-            'aria-label': n.hook ? `${richToPlain(n.name)}：${richToPlain(n.hook)}` : richToPlain(n.name),
-            'aria-pressed': selected === n.id,
-            onClick: () => onSelect(selected === n.id ? null : n.id),
-            onPointerEnter: event => { if (event.pointerType !== 'touch') onHover(n.id) },
-            onPointerLeave: () => onHover(null),
-          },
-          isGoal ? h('span', { className: 'tt-goal-tag' }, t('flag.goal')) : null,
-          shared && shared[n.id] > 1 ? h('span', { className: 'tt-shared', title: fill(t('map.sharedBy'), { n: shared[n.id] }) }, '🔗', shared[n.id]) : null,
-          onRoute(n.id) ? h('span', { className: 'tt-step' }, routeSteps[n.id] + 1) : null,
-          recommended === n.id ? h('span', { className: 'tt-rec' }, h('i', null, '▼'), t('flag.recommended')) : null,
-          h(Badge, { state, node: n, isGoal }),
-          h('span', { className: 'tt-node-text' },
-            h('span', { className: 'tt-node-name' }, h(Rich, { text: n.name })),
-            h('span', { className: 'tt-node-sub' }, flags.length ? `${sub} · ${flags.join(' · ')}` : sub)),
-          lit ? h('span', { className: 'tt-burst', 'aria-hidden': true }, SPARKS.map(a => h('i', { key: a, style: { '--a': `${a}deg` } }))) : null)
-        }),
-        bubbleId ? h('div', {
-          key: `bubble:${bubbleId}`, className: 'tt-bubble' + (bubbleBelow ? ' tt-bubble-below' : ''),
-          style: bubbleBelow
-            ? { left: coords[bubbleId].x + NODE_W / 2, top: coords[bubbleId].y + NODE_H + 10, transform: `translate(-50%, 0) scale(${bubbleScale})` }
-            : { left: coords[bubbleId].x + NODE_W / 2, top: coords[bubbleId].y - (recommended === bubbleId ? 26 : 10), transform: `translate(-50%, -100%) scale(${bubbleScale})` },
-        }, h('b', null, '💡'), h(Rich, { text: byId[bubbleId].hook }),
-        Array.isArray(byId[bubbleId].glossary) && byId[bubbleId].glossary.length ? h('span', { className: 'tt-bubble-gloss' },
-          byId[bubbleId].glossary.slice(0, 3).map((g, i) => h(React.Fragment, { key: i },
-            h('span', { className: 'tt-gloss-term' }, h(Rich, { text: g.term })),
-            h('span', null, h(Rich, { text: g.meaning }))))) : null) : null)
+        nodes.map(n => h(NodeCard, {
+          key: celebrate && celebrate.ids.has(n.id) ? `${n.id}:${celebrate.key}` : n.id,
+          t, node: n, state: stateOf(n, byId), x: coords[n.id].x, y: coords[n.id].y,
+          isGoal: goalIds.has(n.id), selected: selected === n.id, fade: fading(n, now),
+          lit: celebrate && celebrate.ids.has(n.id),
+          onRoute: onRoute(n.id), routeStep: routeSteps ? routeSteps[n.id] : undefined,
+          recommended: recommended === n.id,
+          sharedCount: shared ? shared[n.id] || 0 : 0,
+          lod: lod || 'full', onSelect: pick, bus,
+        })),
+        h(HoverBubble, { t, bus, byId, coords, recommended, viewRef }))
     }
 
     function Detail({ t, node, nodes, onJump, onClose, act, now, routeIds, alsoIn, onOpenGoal, onMerge }) {
@@ -1634,7 +1764,7 @@ span.tt-link-goal{cursor:default}
       },
         h('div', { className: 'tt-card-grip', ...grab, 'aria-hidden': true }, h('i')),
         h('div', { className: 'tt-card-head', ...grab },
-          h(Badge, { state, node, isGoal: false }),
+          h(Badge, { state, node, isGoal: false, fade: fading(node, now) }),
           h('div', { className: 'tt-card-title' }, h(Rich, { text: node.name })),
           h('button', { type: 'button', className: 'tt-icon-btn', title: t('detail.close'), 'aria-label': t('detail.close'), onClick: onClose }, h(CloseIcon))),
         node.hook ? h('div', { className: 'tt-hook' }, h('span', null, '💡'), h('div', null, h(Rich, { text: node.hook }))) : null,
@@ -1697,11 +1827,22 @@ span.tt-link-goal{cursor:default}
     /** Tree canvas with legend, tools, the selected node's card and toasts. */
     function Stage({ t, title, nodes, goalIds, act, fitKey, alsoInOf, onOpenGoal, onMerge, fab, camera: cameraOut, shared, overview }) {
       const [selected, setSelected] = useState(null)
-      const [hover, setHover] = useState(null)
       const camera = useRef(null)
       const stageRef = useRef(null)
       const [legendOpen, setLegendOpen] = useState(false)
-      const now = Date.now()
+      // Shared with the viewport: the bubble needs the zoom level, and the graph must
+      // not re-render when the camera moves.
+      const viewportRef = useRef({ x: 24, y: 24, k: 1 })
+      const bus = useRef(null)
+      if (!bus.current) bus.current = createHoverBus()
+      // Cards drop typesetting and glow when the tree is zoomed out past reading size.
+      const [lod, setLod] = useState('full')
+      const onZoom = useCallback(k => {
+        const want = k < LOD_MINI_ZOOM ? 'mini' : k < LOD_COMPACT_ZOOM ? 'compact' : 'full'
+        setLod(prev => (prev === want ? prev : want))
+      }, [])
+      // Fading is measured in days; a fresh Date.now() per render would defeat memoisation.
+      const now = useMemo(() => Date.now(), [nodes])
       const byId = useMemo(() => Object.fromEntries(nodes.map(n => [n.id, n])), [nodes])
       const { coords, width, height } = useMemo(() => layout(nodes), [nodes])
       const recommended = useMemo(() => recommend(nodes, [...goalIds]), [nodes, goalIds])
@@ -1744,9 +1885,9 @@ span.tt-link-goal{cursor:default}
       const tools = h(React.Fragment, null,
         recommended ? h('button', { type: 'button', className: 'tt-icon-btn', title: t('action.recommend'), 'aria-label': t('action.recommend'), onClick: locate }, h(TargetIcon)) : null,
         h('span', { className: 'tt-zoom-sep' }))
-      return h('div', { className: 'tt-stage', ref: stageRef },
+      return h('div', { className: 'tt-stage' + (nodes.length > MANY_NODES ? ' tt-many' : ''), ref: stageRef },
         h(Viewport, {
-          t, width, height, fitKey, camera, tools,
+          t, width, height, fitKey, camera, tools, viewRef: viewportRef, onZoom,
           onBlankTap: () => { setSelected(null); setLegendOpen(false) },
           // An overview (the knowledge map) opens showing everything; a single tree opens on its next step.
           focus: recommended && !overview ? center(recommended) : null,
@@ -1758,9 +1899,9 @@ span.tt-link-goal{cursor:default}
               : h(React.Fragment, null,
                 h('div', { className: 'tt-overlay tt-hint' + (fab ? ' tt-hint-left' : '') }, t('view.hint')),
                 fab ? h('div', { className: 'tt-overlay tt-fab' }, fab) : null)),
-        }, view => h(Graph, {
-          t, nodes, goalIds, selected: current ? selected : null, hover, onSelect: pick, onHover: setHover,
-          now, coords, routeSteps, recommended, celebrate, view, shared,
+        }, h(Graph, {
+          t, nodes, goalIds, selected: current ? selected : null, onSelect: pick,
+          now, coords, routeSteps, recommended, celebrate, viewRef: viewportRef, shared, lod, bus: bus.current,
         })))
     }
 
