@@ -33,7 +33,7 @@ window.__ModuleLoader__.load({
     const MAX_ZOOM = 2
     // Lets anyone confirm which build a stale page is running: the root element
     // carries data-tt-version.
-    const CLIENT_VERSION = '0.6.3'
+    const CLIENT_VERSION = '0.6.4'
     // Level of detail: below these zooms a node card drops its richness instead of
     // paying for KaTeX and glow effects on hundreds of cards nobody can read.
     const LOD_COMPACT_ZOOM = 0.45
@@ -2129,6 +2129,9 @@ span.tt-link-goal{cursor:default}
     return {
       inject: ['slots', 'locale', 'sidebarRightTabs', 'sidebarRight'],
       apply(ctx) {
+        // Printed on load, so anyone can tell a stale page from a current one
+        // without opening the panel first.
+        try { console.info(`[dsh-talent-tree] client ${CLIENT_VERSION}`) } catch {}
         ctx.effect(() => ctx.locale.register(NS, { zh, en }))
         const t = ctx.locale.bind(NS)
         boundT = t
