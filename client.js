@@ -31,6 +31,9 @@ window.__ModuleLoader__.load({
     const GAP_Y = 58
     const MIN_ZOOM = 0.3
     const MAX_ZOOM = 2
+    // Lets anyone confirm which build a stale page is running: the root element
+    // carries data-tt-version.
+    const CLIENT_VERSION = '0.6.3'
     // Level of detail: below these zooms a node card drops its richness instead of
     // paying for KaTeX and glow effects on hundreds of cards nobody can read.
     const LOD_COMPACT_ZOOM = 0.45
@@ -1967,7 +1970,7 @@ span.tt-link-goal{cursor:default}
       const byNode = useMemo(() => goalsByNode(Object.values(lib.goals)), [lib])
       const alsoInOf = id => (byNode[id] || []).filter(g => !goalIds.has(g.id))
       const onMerge = node => act(mergePrompt(t, node))
-      return h('div', { className: 'tt-scope tt-root' },
+      return h('div', { className: 'tt-scope tt-root', 'data-tt-version': CLIENT_VERSION },
         h(Style),
         h(GoalForm, { t, onGoal: act }),
         nodes.length === 0
@@ -2083,7 +2086,7 @@ span.tt-link-goal{cursor:default}
       } else {
         main = h(Empty, { t, body: t('library.empty') })
       }
-      return h('div', { className: 'tt-scope tt-page' },
+      return h('div', { className: 'tt-scope tt-page', 'data-tt-version': CLIENT_VERSION },
         h(Style),
         h('aside', { className: 'tt-aside' },
           h('div', { className: 'tt-page-title' }, h('span', null, h(TreeIcon, { size: 30 })), t('page.title')),
