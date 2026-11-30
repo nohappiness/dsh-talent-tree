@@ -268,7 +268,7 @@ window.__ModuleLoader__.load({
 .tt-medals{display:inline-flex;gap:6px}
 .tt-medal{display:inline-flex;align-items:center;gap:4px;font-variant-numeric:tabular-nums;white-space:nowrap}
 .tt-medal i{width:9px;height:9px;border-radius:50%;display:inline-block}
-.tt-stage{position:relative;flex:1;min-height:300px;border-radius:16px;border:1px solid var(--tt-line-soft);overflow:hidden;background:color-mix(in srgb,var(--tt-bg2) 70%,var(--tt-bg))}
+.tt-stage{position:relative;flex:1;min-height:300px;border-radius:16px;border:1px solid var(--tt-line-soft);overflow:hidden;background:color-mix(in srgb,var(--tt-bg2) 70%,var(--tt-bg));contain:layout paint}
 .tt-viewport{position:absolute;inset:0;overflow:hidden;cursor:grab;touch-action:none;outline:none;background-image:radial-gradient(circle,color-mix(in srgb,var(--tt-fg3) 32%,transparent) 1px,transparent 1.4px)}
 .tt-viewport:focus-visible{box-shadow:inset 0 0 0 2px var(--tt-brand)}
 .tt-viewport.tt-dragging{cursor:grabbing}
