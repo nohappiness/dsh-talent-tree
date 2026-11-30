@@ -33,7 +33,7 @@ window.__ModuleLoader__.load({
     const MAX_ZOOM = 2
     // Lets anyone confirm which build a stale page is running: the root element
     // carries data-tt-version.
-    const CLIENT_VERSION = '0.6.4'
+    const CLIENT_VERSION = '0.6.5'
     // Level of detail: below these zooms a node card drops its richness instead of
     // paying for KaTeX and glow effects on hundreds of cards nobody can read.
     const LOD_COMPACT_ZOOM = 0.45
@@ -273,8 +273,6 @@ window.__ModuleLoader__.load({
 .tt-viewport:focus-visible{box-shadow:inset 0 0 0 2px var(--tt-brand)}
 .tt-viewport.tt-dragging{cursor:grabbing}
 .tt-viewport,.tt-overlay:not(.tt-card),.tt-node{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
-html.tt-grabbing,html.tt-grabbing *{-webkit-user-select:none!important;user-select:none!important;cursor:grabbing!important}
-.tt-viewport.tt-dragging .tt-node{pointer-events:none}
 .tt-canvas{position:absolute;left:0;top:0;transform-origin:0 0;will-change:transform}
 .tt-edges{position:absolute;inset:0;pointer-events:none;overflow:visible}
 .tt-edge{fill:none;transition:opacity .2s}
@@ -1552,11 +1550,17 @@ span.tt-link-goal{cursor:default}
         overlay)
     }
 
+    /**
+     * Drop any text selection when a drag begins. This used to also put a
+     * `tt-grabbing` class on <html> for a global grabbing cursor, but a rule like
+     * `html.x *` re-matches every element: on a long conversation (20k nodes) that
+     * single class change cost ~0.5 s each way, which is what made the first
+     * pointer move freeze. The viewport's own `.tt-dragging { cursor: grabbing }`
+     * covers the visual part.
+     */
     function lockSelection(on) {
-      try {
-        document.documentElement.classList.toggle('tt-grabbing', on)
-        if (on) window.getSelection().removeAllRanges()
-      } catch {}
+      if (!on) return
+      try { window.getSelection().removeAllRanges() } catch {}
     }
 
     const Badge = memo(function Badge({ state, node, isGoal, fade }) {
