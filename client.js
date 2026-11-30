@@ -276,7 +276,7 @@ html.tt-grabbing,html.tt-grabbing *{-webkit-user-select:none!important;user-sele
 .tt-edges{position:absolute;inset:0;pointer-events:none;overflow:visible}
 .tt-edge{fill:none;transition:opacity .2s}
 .tt-edge-locked{stroke:var(--tt-fg3);stroke-opacity:.45;stroke-width:1.5;stroke-dasharray:3 6}
-.tt-edge-flow{stroke:var(--tt-brand);stroke-width:2.2;stroke-dasharray:7 7;stroke-opacity:.85}
+.tt-edge-flow{stroke:var(--tt-brand);stroke-width:2.2;stroke-dasharray:7 7;animation:tt-breathe 1.8s ease-in-out infinite}
 .tt-edge-lit{stroke-width:2.8}
 .tt-edge-dim{opacity:.12}
 @keyframes tt-flow{to{stroke-dashoffset:-28}}
@@ -290,7 +290,8 @@ html.tt-grabbing,html.tt-grabbing *{-webkit-user-select:none!important;user-sele
 .tt-locked{opacity:.74;background:color-mix(in srgb,var(--tt-bg) 70%,var(--tt-bg2))}
 .tt-locked .tt-node-name{color:var(--tt-fg2)}
 .tt-available{border-style:dashed;border-color:var(--tt-brand);background:color-mix(in srgb,var(--tt-brand) 6%,var(--tt-bg))}
-.tt-badge-available{color:var(--tt-brand);background:color-mix(in srgb,var(--tt-brand) 12%,var(--tt-bg));box-shadow:0 0 0 3px color-mix(in srgb,var(--tt-brand) 14%,transparent)}
+.tt-badge-available{position:relative;color:var(--tt-brand);background:color-mix(in srgb,var(--tt-brand) 12%,var(--tt-bg));box-shadow:0 0 0 3px color-mix(in srgb,var(--tt-brand) 14%,transparent)}
+.tt-badge-available::after{content:"";position:absolute;inset:-3px;border-radius:inherit;border:2px solid color-mix(in srgb,var(--tt-brand) 50%,transparent);pointer-events:none;animation:tt-halo 2.4s ease-out infinite}
 .tt-lit-1,.tt-m-1{--tt-m:var(--tt-bronze)}
 .tt-lit-2,.tt-m-2{--tt-m:var(--tt-silver)}
 .tt-lit-3,.tt-m-3{--tt-m:var(--tt-gold)}
@@ -298,7 +299,7 @@ html.tt-grabbing,html.tt-grabbing *{-webkit-user-select:none!important;user-sele
 .tt-badge-goal{color:#8a5a00;background:color-mix(in srgb,var(--tt-gold) 22%,var(--tt-bg))}
 .tt-lit-1,.tt-lit-2,.tt-lit-3{border-color:var(--tt-m);background:linear-gradient(135deg,color-mix(in srgb,var(--tt-m) 22%,var(--tt-bg)),var(--tt-bg) 72%);box-shadow:0 0 0 3px color-mix(in srgb,var(--tt-m) 16%,transparent),0 8px 22px -10px var(--tt-m)}
 .tt-lit-1 .tt-node-sub,.tt-lit-2 .tt-node-sub,.tt-lit-3 .tt-node-sub{color:color-mix(in srgb,var(--tt-m) 75%,var(--tt-fg))}
-.tt-lit-3::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;background:linear-gradient(110deg,transparent 55%,rgba(255,255,255,.28) 62%,transparent 69%)}
+.tt-lit-3::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;background:linear-gradient(110deg,transparent 40%,rgba(255,255,255,.42) 50%,transparent 60%);animation:tt-sheen 4.6s ease-in-out infinite}
 .tt-fading{filter:saturate(.45);box-shadow:none}
 .tt-weak{border-color:var(--tt-warn);border-style:solid}
 .tt-dot{position:absolute;right:-2px;top:-2px;width:11px;height:11px;border-radius:50%;border:2px solid var(--tt-bg)}
@@ -309,11 +310,16 @@ html.tt-grabbing,html.tt-grabbing *{-webkit-user-select:none!important;user-sele
 .tt-selected{outline:2px solid var(--tt-brand);outline-offset:3px}
 .tt-dim{opacity:.18}
 @keyframes tt-pulse{0%,100%{box-shadow:0 0 0 0 color-mix(in srgb,var(--tt-brand) 35%,transparent)}50%{box-shadow:0 0 0 6px transparent}}
+/* Motion that never repaints: only transform and opacity animate, so the canvas
+   layer stays rasterised and the browser composites these on its own thread. */
+@keyframes tt-halo{0%{transform:scale(.82);opacity:.85}70%,100%{transform:scale(1.45);opacity:0}}
+@keyframes tt-sheen{0%,100%{opacity:.12}50%{opacity:.5}}
+@keyframes tt-breathe{0%,100%{opacity:.4}50%{opacity:1}}
 @keyframes tt-shine{0%,60%{background-position:120% 0}100%{background-position:-120% 0}}
-@media (prefers-reduced-motion:reduce){.tt-badge-available,.tt-edge-flow,.tt-lit-3::after{animation:none}.tt-node,.tt-ring circle{transition:none}}
+@media (prefers-reduced-motion:reduce){.tt-badge-available::after,.tt-edge-flow,.tt-lit-3::after{animation:none}.tt-node,.tt-ring circle{transition:none}}
 /* Big trees: the loops stop. Hundreds of animated glows repaint the whole canvas
    every frame and are the second reason the panel felt heavy. */
-.tt-many .tt-badge-available,.tt-many .tt-lit-3::after,.tt-many .tt-rec,.tt-many .tt-review,.tt-many .tt-edge-flow{animation:none}
+.tt-many .tt-badge-available::after,.tt-many .tt-lit-3::after,.tt-many .tt-rec,.tt-many .tt-review,.tt-many .tt-edge-flow{animation:none}
 .tt-many .tt-node{transition:border-color .2s,opacity .2s}
 .tt-lod-compact .tt-node-name,.tt-lod-mini .tt-node-name{font-weight:600}
 .tt-lod-mini{padding:6px 10px}
