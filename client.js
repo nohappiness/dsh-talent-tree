@@ -33,7 +33,7 @@ window.__ModuleLoader__.load({
     const MAX_ZOOM = 2
     // Lets anyone confirm which build a stale page is running: the root element
     // carries data-tt-version.
-    const CLIENT_VERSION = '0.6.5'
+    const CLIENT_VERSION = '0.6.6'
     // Level of detail: below these zooms a node card drops its richness instead of
     // paying for KaTeX and glow effects on hundreds of cards nobody can read.
     const LOD_COMPACT_ZOOM = 0.45
@@ -42,6 +42,8 @@ window.__ModuleLoader__.load({
     const MANY_NODES = 80
     /** React.memo when the host build has it (the test stand-in does not). */
     const memo = typeof React.memo === 'function' ? React.memo : fn => fn
+    /** True while a tree is being dragged; hover stays quiet so a drag never pops bubbles. */
+    let treeDragging = false
 
     const zh = {
       'type.label': '天赋树',
@@ -1295,7 +1297,6 @@ span.tt-link-goal{cursor:default}
       const localView = useRef({ x: 24, y: 24, k: 1 })
       const viewRef = viewRefProp || localView
       const [zoomPct, setZoomPct] = useState(100)
-      const [dragging, setDragging] = useState(false)
       const frame = useRef(0)
       const drag = useRef(null)
       const touched = useRef(false)
@@ -1484,7 +1485,8 @@ span.tt-link-goal{cursor:default}
           if (Math.hypot(dx, dy) < 4) return
           d.moved = true
           touched.current = true
-          setDragging(true)
+          treeDragging = true
+          if (ref.current) ref.current.style.cursor = 'grabbing'
           lockSelection(true)
           try { ref.current.setPointerCapture(event.pointerId) } catch {}
         }
@@ -1498,7 +1500,8 @@ span.tt-link-goal{cursor:default}
         if (d.moved) {
           suppress.current = true
           setTimeout(() => { suppress.current = false }, 0)
-          setDragging(false)
+          treeDragging = false
+          if (ref.current) ref.current.style.cursor = ''
         }
       }
       const onClickCapture = event => {
@@ -1534,7 +1537,7 @@ span.tt-link-goal{cursor:default}
       const grid = 22 * start.k
       return h(React.Fragment, null,
         h('div', {
-          ref, tabIndex: 0, className: 'tt-viewport' + (dragging ? ' tt-dragging' : ''),
+          ref, tabIndex: 0, className: 'tt-viewport',
           style: { backgroundSize: `${grid}px ${grid}px`, backgroundPosition: `${start.x}px ${start.y}px` },
           onPointerDown, onPointerMove, onPointerUp: endDrag, onPointerCancel: endDrag,
           onClickCapture, onClick, onDoubleClick, onKeyDown,
@@ -1649,7 +1652,7 @@ span.tt-link-goal{cursor:default}
         'aria-label': node.hook ? `${richToPlain(node.name)}：${richToPlain(node.hook)}` : richToPlain(node.name),
         'aria-pressed': selected,
         onClick: () => onSelect(node.id),
-        onPointerEnter: event => { if (event.pointerType !== 'touch') bus.set(node.id) },
+        onPointerEnter: event => { if (event.pointerType !== 'touch' && !treeDragging) bus.set(node.id) },
         onPointerLeave: () => bus.set(null),
       },
       isGoal ? h('span', { className: 'tt-goal-tag' }, t('flag.goal')) : null,
